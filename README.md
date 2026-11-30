@@ -62,7 +62,7 @@ simple_cars_detector/
 ├── app.py              ← aplikacja
 ├── requirements.txt    ← biblioteki
 ├── .gitignore
-└── data/               ← tu umieść ortofotomapę (nie jest w repozytorium)
+└── data/               
     └── centrum_10cm.tif
 ```
 
