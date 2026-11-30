@@ -1,105 +1,168 @@
-# Lab GeoPandas – PM2.5 w Opolu
+# 🚗 Simple Cars Detector
 
-Kod: `lab_geopandas.ipynb` · Dane: `dane/` · Uruchomienie: `pip install -r requirements.txt`, potem `jupyter lab`
+Aplikacja webowa w [Streamlit](https://streamlit.io/), która wczytuje ortofotomapę w formacie GeoTIFF, wykrywa na niej pojazdy modelem **YOLO11n-obb** i zaznacza je obróconymi ramkami na interaktywnym podglądzie. Dla każdego pojazdu podaje też położenie we współrzędnych układu mapy.
 
-## Cel
-Na podstawie odczytów PM2.5 z czujników (plik CSV z błędami) odpowiedzieć na dwa pytania:
-1. Które dzielnice Opola mają najgorsze powietrze?
-2. Jak jest w pobliżu szkół podstawowych?
+Sprawozdanie z ćwiczeń: budowa aplikacji krok po kroku (etapy 1–4).
 
-## Instrukcja krok po kroku
+## Spis treści
 
-**0. Przygotowanie środowiska**
-```bash
-mkdir lab_geo && cd lab_geo          # pliki od prowadzącego wrzuć do podfolderu dane/
-python -m venv .venv
-source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install geopandas rasterio matplotlib mapclassify folium jupyter
-jupyter lab                          # utwórz notatnik lab_geopandas.ipynb
+1. [Funkcje](#funkcje)
+2. [Uruchomienie](#uruchomienie)
+3. [Struktura projektu](#struktura-projektu)
+4. [Przebieg ćwiczenia](#przebieg-ćwiczenia)
+5. [Wyniki](#wyniki)
+6. [Odpowiedzi na pytania](#odpowiedzi-na-pytania)
+7. [Wnioski](#wnioski)
+8. [Źródło danych](#źródło-danych)
+
+## Funkcje
+
+- wczytywanie plików GeoTIFF (dowolna liczba pasm, także obrazy 16-bitowe i zmiennoprzecinkowe),
+- metadane w panelu bocznym: rozmiar, liczba pasm, układ współrzędnych, rozmiar piksela, współrzędne narożników,
+- interaktywny podgląd z przybliżaniem kółkiem myszy i przesuwaniem,
+- wykrywanie pojazdów (`small vehicle`, `large vehicle`) na zachodzących na siebie kafelkach 1024 × 1024 px,
+- suwak progu pewności działający bez ponownego uruchamiania modelu,
+- tabela wyników: klasa, pewność, położenie w pikselach i we współrzędnych mapy.
+
+## Uruchomienie
+
+Wymagany Python 3.9 lub nowszy. W terminalu (np. w VS Code), w katalogu projektu:
+
+**Windows (PowerShell)**
+
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+streamlit run app.py
 ```
 
-**1. Wczytaj CSV i obejrzyj dane:** `pd.read_csv`, potem `describe()`, `isna().sum()` i `duplicated().sum()`.
+Jeśli PowerShell zablokuje aktywację („running scripts is disabled”), wpisz:
+`Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`.
 
-**2. Wyczyść dane:** `drop_duplicates()`, następnie `dropna(subset=["lat","lon"])`, zamiana lat/lon przez `.to_numpy()` i usunięcie wierszy z `pm25 < 0`.
+**Linux / macOS**
 
-**3. Utwórz GeoDataFrame:** `gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df.lon, df.lat), crs="EPSG:4326")`.
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-**4. Przelicz do układu metrycznego:** `sensors.to_crs("EPSG:2180")`.
+Aplikacja otworzy się pod adresem http://localhost:8501. Przy pierwszym wykrywaniu model `yolo11n-obb.pt` (ok. 6 MB) pobierze się automatycznie.
 
-**5. Wczytaj dzielnice i policz powierzchnię:** `gpd.read_file(...)`, potem `.to_crs("EPSG:2180")` i `.area / 1e6`.
+Instalacja `torch` z indeksu `cpu` jest opcjonalna. Pobiera wersję bez obsługi CUDA, która ma kilkaset MB zamiast ok. 2,5 GB.
 
-**6. Przypisz czujniki do dzielnic:** `gpd.sjoin(sensors_m, districts, predicate="within")`, a następnie `groupby("name")` i średnia `pm25`.
+## Struktura projektu
 
-**7. Zrób mapę:** `summary.explore(column="pm25_mean", scheme="quantiles", k=5)`.
+```
+simple_cars_detector/
+├── app.py              ← aplikacja
+├── requirements.txt    ← biblioteki
+├── .gitignore
+└── data/               ← tu umieść ortofotomapę (nie jest w repozytorium)
+    └── centrum_10cm.tif
+```
 
-**8. Wyznacz bufory 500 m wokół szkół:** `schools.buffer(500)`, potem `sjoin` z czujnikami i średnia PM2.5.
+Pliku ortofotomapy nie ma w repozytorium. Obraz 8000 × 8000 px RGB to ok. 192 MB, a GitHub odrzuca pliki większe niż 100 MB. Dane można pobrać bezpłatnie z Geoportalu (patrz [Źródło danych](#źródło-danych)).
 
-**9. Zapisz wyniki:** `to_file("wyniki/pm25.gpkg", layer=..., driver="GPKG")` oraz GeoJSON w EPSG:4326.
+## Przebieg ćwiczenia
 
-Pełny kod każdego kroku jest w notatniku `lab_geopandas.ipynb`.
-
----
-
-## 1. Czyszczenie danych
-
-| Krok | Wiersze |
-|---|---|
-| dane wejściowe | 145 |
-| usunięcie duplikatów | 140 |
-| usunięcie wierszy bez współrzędnych | 134 |
-| poprawienie zamienionych lat/lon (3 wiersze) | 134 |
-| usunięcie kodów błędu `pm25 = −999` | **130** |
-
-Zamienione współrzędne poprawiliśmy, bo dane były kompletne, tylko w złych kolumnach. Wartości −999 usunęliśmy, bo to kod awarii czujnika, a nie pomiar.
-
-![Czyszczenie](img/a3_czyszczenie.png)
-
-## 2. Układ współrzędnych
-EPSG:4326 podaje położenie w stopniach, a te nie nadają się do mierzenia odległości. Porównanie odległości Gdańsk–Zakopane:
-
-| Układ | Odległość | Błąd |
+| Etap | Co dodano | Najważniejsze zagadnienia |
 |---|---|---|
-| geodezyjna (rzeczywista) | 569,3 km | – |
-| EPSG:2180 (PUWG 1992) | 568,9 km | −0,07 % |
-| EPSG:3857 (Web Mercator) | 922,8 km | +62 % |
+| 1 | Pusta strona w Streamlit | skrypt wykonywany od nowa przy każdej interakcji |
+| 2 | Wczytywanie obrazów i GeoTIFF | `rasterio`, `MemoryFile`, CRS, transformacja afiniczna, `@st.cache_data`, podgląd w Plotly |
+| 3 | Model YOLO | `@st.cache_resource`, predykcja, klasy zbioru DOTA, kolejność kanałów BGR |
+| 4 | Wykrywanie i zaznaczanie pojazdów | kafelki z zakładką, usuwanie duplikatów, `st.session_state`, próg pewności, współrzędne mapy |
 
-Dlatego wszystkie obliczenia wykonano w **EPSG:2180**. Opole ma 29 dzielnic i powierzchnię **148,8 km²**.
+### Etap 1: Streamlit
 
-## 3. Najgorsze dzielnice
-Każdy czujnik przypisano do dzielnicy złączeniem przestrzennym (`sjoin`, `within`). Uwzględniono tylko dzielnice z co najmniej 3 czujnikami.
+Najważniejsza cecha Streamlit: przy każdej interakcji (kliknięcie, suwak, wgranie pliku) cały skrypt `app.py` wykonuje się od nowa. Dlatego kosztowne operacje trzeba buforować, a wyniki przechowywać w `st.session_state`.
 
-| Dzielnica | PM2.5 [µg/m³] | Czujniki |
+### Etap 2: obrazy geoprzestrzenne
+
+Plik z `st.file_uploader` jest w pamięci jako bajty, dlatego otwieramy go przez `rasterio.io.MemoryFile`. Oprócz pikseli odczytujemy metadane:
+
+- **CRS**: układ współrzędnych (dla danych testowych EPSG:2180, PL-1992, w metrach),
+- **transform**: transformacja afiniczna zamieniająca (kolumna, wiersz) piksela na (x, y) na mapie,
+- **res**: rozmiar piksela w terenie.
+
+Obrazy inne niż 8-bitowe są rozciągane do zakresu 0–255 według 2. i 98. percentyla (funkcja `to_uint8`). Do podglądu obraz jest zmniejszany do maks. 3000 px i kompresowany do JPEG, a osie wykresu pozostają w pikselach oryginału. Analiza zawsze działa na pełnej rozdzielczości.
+
+**Zadanie (współrzędne narożników).** W panelu bocznym dodano współrzędne lewego górnego i prawego dolnego narożnika obrazu:
+
+```python
+left, top = meta["transform"] * (0, 0)
+right, bottom = meta["transform"] * (meta["width"], meta["height"])
+```
+
+### Etap 3: model YOLO11n-obb
+
+- **YOLO** wykrywa wszystkie obiekty w jednym przejściu sieci.
+- **n (nano)** to najmniejsza wersja, wystarczająco szybka na CPU.
+- **obb** (oriented bounding box) zwraca obrócone prostokąty, które lepiej przylegają do samochodów ustawionych pod różnymi kątami.
+- Model trenowano na zbiorze **DOTA** (zdjęcia lotnicze i satelitarne, 15 klas). Interesują nas klasy `small vehicle` i `large vehicle`.
+
+Model ładowany jest przez `@st.cache_resource`, czyli raz na cały czas działania aplikacji. Ultralytics oczekuje kanałów w kolejności BGR, więc obraz jest odwracany (`image[..., ::-1]`).
+
+**Obserwacja.** Predykcja na całym obrazie 8000 × 8000 px znajduje tylko kilkadziesiąt obiektów. Model skaluje wejście do `imgsz` (rzędu 640–1024 px), więc samochód o długości ok. 45 px kurczy się do 5–6 px i staje się nierozpoznawalny.
+
+### Etap 4: wykrywanie na kafelkach
+
+- Obraz dzielony jest na kafelki 1024 × 1024 px z krokiem 896 px (zakładka 128 px), więc samochód leżący na granicy kafelków mieści się w całości w co najmniej jednym z nich.
+- Każdy kafelek trafia do modelu bez zmniejszania (`imgsz=1024`).
+- `agnostic_nms=True` usuwa duplikaty niezależnie od klasy, więc jeden samochód nie wraca jednocześnie jako `small vehicle` i `large vehicle`.
+- Duplikaty z zakładek usuwane są regułą środka: pojazd zostaje tylko w tym kafelku, w którego wewnętrznej części (64 px od brzegu) leży środek ramki.
+- Wykrycia zbierane są od pewności 0,1. Suwak filtruje gotową listę z `st.session_state` bez ponownego uruchamiania modelu.
+- Wszystkie ramki rysowane są jedną serią Plotly (linie przerywane wartością `None`), więc nawet tysiące ramek wyświetlają się płynnie.
+- Środek każdej ramki przeliczany jest na współrzędne mapy przez `transform`. Obliczenia idą w `float64`, bo `float32` (ok. 7 cyfr znaczących) nie wystarcza do dokładności centymetrowej w PL-1992.
+
+## Wyniki
+
+Dane testowe: `centrum_10cm.tif`, fragment centrum Opola, 8000 × 8000 px, 3 pasma (uint8), EPSG:2180, piksel 0,10 × 0,10 m.
+
+| Metoda | Próg pewności | Wykryte pojazdy |
 |---|---|---|
-| Stare Miasto | **29,6** | 3 |
-| Śródmieście | 26,8 | 7 |
-| Zaodrze | 22,5 | 6 |
-| Nadodrze | 22,4 | 9 |
-| Zakrzów | 20,8 | 13 |
+| Etap 3: cały obraz naraz | 0,25 | kilkadziesiąt (w instrukcji: 50) |
+| Etap 4: 81 kafelków 1024 px | 0,25 | **1422** (w instrukcji: 1423) |
 
-Trzy dzielnice nie mają żadnego czujnika: Bierkowice, Borki i Grotowice.
+Różnica jednego pojazdu względem instrukcji wynika z drobnych różnic numerycznych (wersje `torch` i `ultralytics`, CPU a GPU). Jedna ramka ma pewność bardzo bliską progu 0,25 i w zależności od środowiska wypada tuż nad nim albo tuż pod nim.
 
-![Mapa PM2.5](img/a7_kartogram_pm25.png)
+Wpływ progu pewności:
 
-## 4. Szkoły
-Wokół każdej z 19 szkół wyznaczono bufor 500 m.
+- przy niskim progu (0,1) pojawiają się fałszywe wykrycia, np. fragmenty dachów, kontenery, elementy małej architektury,
+- przy wysokim progu (0,5 i więcej) znikają pojazdy częściowo zasłonięte lub stojące w cieniu.
 
-| | 500 m | 1500 m |
-|---|---|---|
-| szkoły z czujnikiem w pobliżu | 11 / 19 | 19 / 19 |
-| średnie PM2.5 przy szkołach | **22,3 µg/m³** | 21,5 µg/m³ |
-| pokrycie powierzchni miasta buforami | 9,5 % | 50,4 % |
+<!-- Zrzut ekranu: zapisz go jako docs/screenshot.png i odkomentuj linię poniżej.
+![Wykryte pojazdy](docs/screenshot.png)
+-->
 
-Średnia dla całego miasta wynosi 18,9 µg/m³. Najgorsze wyniki mają szkoły w centrum: PSP nr 1 (30,7) i PSP nr 21 (30,4).
+## Odpowiedzi na pytania
 
-![Bufory](img/a8_bufory.png)
+**Jaki obszar obejmuje obraz 8000 px przy pikselu 10 cm? Ile pikseli ma samochód?**
+8000 px × 0,1 m = 800 m, czyli obraz obejmuje 800 m × 800 m = 0,64 km². Samochód osobowy o długości ok. 4,5 m ma 4,5 / 0,1 = **ok. 45 px** długości.
 
-## 5. Zapis
-Wyniki zapisano do `wyniki/pm25.gpkg` (warstwy `districts` i `sensors`, EPSG:2180) oraz do `wyniki/pm25_districts.geojson` (EPSG:4326, do zastosowań webowych).
+**Ile kafelków powstanie dla obrazu 8000 × 8000 px?**
+Krok wynosi 1024 − 128 = 896 px. Lewe górne narożniki kafelków to 0, 896, …, 7168, czyli 9 pozycji w każdym kierunku, łącznie **9 × 9 = 81 kafelków**.
+
+**Dlaczego wynik etapu 3 znikał po kliknięciu czegokolwiek?**
+Streamlit wykonuje skrypt od nowa, a wynik był zapisany tylko w zmiennej lokalnej. W etapie 4 wyniki trafiają do `st.session_state`, który przetrwa kolejne uruchomienia skryptu w ramach sesji.
+
+**`@st.cache_data` czy `@st.cache_resource`?**
+`cache_data` służy do danych (tablice, tabele) i przy każdym wywołaniu zwraca kopię wyniku. `cache_resource` służy do obiektów współdzielonych w jednej instancji, takich jak model czy połączenie z bazą danych.
 
 ## Wnioski
-- Najgorsze powietrze jest w centrum (Stare Miasto, Śródmieście), najlepsze na obrzeżach.
-- Szkoły leżą głównie w centrum, więc powietrze przy nich jest o ok. 18 % gorsze od średniej miejskiej.
-- 8 szkół i 3 dzielnice nie mają czujnika w pobliżu, więc sieć pomiarową warto tam zagęścić.
-- Odległości, powierzchnie i bufory trzeba liczyć w układzie metrycznym (EPSG:2180). Bufor 500 policzony w EPSG:4326 miałby promień 500 stopni zamiast 500 metrów.
 
-Dane: OpenStreetMap (ODbL), odczyty PM2.5 syntetyczne.
+1. Model wytrenowany na zdjęciach lotniczych (DOTA) dobrze wykrywa pojazdy na polskich ortofotomapach o rozdzielczości 10 cm bez dodatkowego douczania.
+2. Kluczowe znaczenie ma skala: model musi widzieć obiekty w rozdzielczości zbliżonej do tej, na której był trenowany. Podział na kafelki zwiększył liczbę wykryć z kilkudziesięciu do ponad 1400.
+3. Zakładka kafelków jest potrzebna, żeby nie gubić pojazdów na granicach. Wymaga jednak usuwania duplikatów.
+4. Georeferencja (CRS i transformacja) pozwala przeliczyć wynik z pikseli na rzeczywiste współrzędne, więc wyniki można dalej analizować w GIS.
+5. Streamlit pozwala szybko zbudować interfejs, ale wymaga świadomego użycia cache i `session_state`, bo skrypt wykonuje się od nowa przy każdej interakcji.
+
+## Źródło danych
+
+Ortofotomapa: [Geoportal.gov.pl](https://www.geoportal.gov.pl/) (Główny Urząd Geodezji i Kartografii), moduł „Pobierz dane”, warstwa ortofotomapy. Dane są udostępniane bezpłatnie.
+
+Model: [Ultralytics YOLO11](https://docs.ultralytics.com/), wariant `yolo11n-obb` trenowany na zbiorze [DOTA](https://captain-whu.github.io/DOTA/).
